@@ -1,18 +1,13 @@
-import { forEachIdentifier } from "./text";
-import type { ParsedDiagram, Subgraph } from "./types";
+import { tokenizeLine, type NodeToken } from "./tokenize";
+import type { DiagramEdge, DiagramNode, ParsedDiagram, Subgraph } from "./types";
 
 const SUBGRAPH_OPEN_RE = /^\s*subgraph\b(.*)$/;
-const SUBGRAPH_END_RE = /^\s*end\s*$/;
+const SUBGRAPH_END_RE = /^\s*end\s*$/i;
+const DIRECTION_RE = /^\s*direction\s+(\S+)\s*$/;
+const HEADER_RE = /^\s*(?:flowchart|graph)\b/;
+const COMMENT_RE = /^\s*%%/;
 const BARE_ID_RE = /^[A-Za-z0-9_]+$/;
-const DIRECTIVE_KEYWORDS = new Set(["style", "class", "classdef", "click", "linkstyle", "direction"]);
-
-interface OpenSubgraph {
-  id: string;
-  title: string;
-  parentId: string | null;
-  headerLine: number;
-  nodeIds: Set<string>;
-}
+const EXTRA_KEYWORDS = new Set(["style", "classdef", "class", "click", "linkstyle"]);
 
 function stripQuotes(value: string): string {
   const trimmed = value.trim();
@@ -41,68 +36,132 @@ function parseSubgraphHeader(content: string, autoIndex: number): { id: string; 
   return { id: `subGraph${autoIndex}`, title: trimmed };
 }
 
+/**
+ * Parses a Mermaid flowchart into nodes, edges and a subgraph tree.
+ *
+ * A node belongs to the subgraph it is *first* seen in; later mentions from a
+ * sibling's edges never move it, which matches how Mermaid itself clusters.
+ */
 export function parseSubgraphs(source: string): ParsedDiagram {
   const lines = source.split(/\r?\n/);
-  const header = lines.find((line) => line.trim().length > 0)?.trim() ?? "";
 
-  const stack: OpenSubgraph[] = [];
-  const finished: Subgraph[] = [];
-  const lineOwner: Array<string | null> = [];
-  // A node belongs to whichever subgraph first references it; later mentions from a
-  // sibling subgraph's edges don't relocate it, matching how Mermaid itself clusters nodes.
-  const nodeOwner = new Map<string, string>();
+  const preamble: string[] = [];
+  const extras: string[] = [];
+  const subgraphs: Subgraph[] = [];
+  const nodes = new Map<string, DiagramNode>();
+  const edges: DiagramEdge[] = [];
+  const stack: Subgraph[] = [];
+
+  let header = "";
   let autoIndex = 0;
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    lineOwner.push(stack.length > 0 ? stack[stack.length - 1].id : null);
+  const currentParentId = (): string | null => (stack.length > 0 ? stack[stack.length - 1].id : null);
+
+  const registerNode = (token: NodeToken): void => {
+    const existing = nodes.get(token.id);
+    if (!existing) {
+      nodes.set(token.id, { id: token.id, text: token.text, parentId: currentParentId() });
+      return;
+    }
+    // Keep the richest declaration; a bare mention never overrides a shaped one.
+    if (existing.text === existing.id && token.text !== token.id) {
+      existing.text = token.text;
+    }
+  };
+
+  for (const line of lines) {
+    if (line.trim().length === 0) continue;
+
+    if (COMMENT_RE.test(line)) {
+      preamble.push(line.trim());
+      continue;
+    }
+
+    if (!header && HEADER_RE.test(line)) {
+      header = line.trim();
+      continue;
+    }
 
     const openMatch = line.match(SUBGRAPH_OPEN_RE);
     if (openMatch) {
       const { id, title } = parseSubgraphHeader(openMatch[1], autoIndex);
       if (!BARE_ID_RE.test(openMatch[1].trim())) autoIndex++;
-      stack.push({
+      const subgraph: Subgraph = {
         id,
         title,
-        parentId: stack.length > 0 ? stack[stack.length - 1].id : null,
-        headerLine: i,
-        nodeIds: new Set(),
-      });
+        parentId: currentParentId(),
+        direction: null,
+        nodeIds: [],
+      };
+      subgraphs.push(subgraph);
+      stack.push(subgraph);
       continue;
     }
 
     if (SUBGRAPH_END_RE.test(line)) {
-      const open = stack.pop();
-      if (!open) continue;
-      finished.push({
-        id: open.id,
-        title: open.title,
-        parentId: open.parentId,
-        headerLine: open.headerLine,
-        endLine: i,
-        nodeIds: Array.from(open.nodeIds),
-      });
-      const parent = stack[stack.length - 1];
-      if (parent) {
-        for (const nodeId of open.nodeIds) parent.nodeIds.add(nodeId);
-        parent.nodeIds.add(open.id);
-      }
+      stack.pop();
       continue;
     }
 
-    if (stack.length === 0) continue;
+    const directionMatch = line.match(DIRECTION_RE);
+    if (directionMatch) {
+      const current = stack[stack.length - 1];
+      if (current) current.direction = directionMatch[1];
+      continue;
+    }
 
-    const firstWord = line.trim().split(/\s+/)[0]?.toLowerCase();
-    if (firstWord && DIRECTIVE_KEYWORDS.has(firstWord)) continue;
+    const keyword = line.trim().split(/\s+/)[0]?.toLowerCase();
+    if (keyword && EXTRA_KEYWORDS.has(keyword)) {
+      extras.push(line.trim());
+      continue;
+    }
 
-    forEachIdentifier(line, (id) => {
-      if (nodeOwner.has(id)) return;
-      nodeOwner.set(id, stack[stack.length - 1].id);
-      stack[stack.length - 1].nodeIds.add(id);
-    });
+    const tokens = tokenizeLine(line);
+    if (!tokens) {
+      extras.push(line.trim());
+      continue;
+    }
+
+    // Tokens alternate between groups of nodes (joined by `&`) and connectors,
+    // so `A & B --> C --> D` becomes A->C, B->C, C->D.
+    const groups: NodeToken[][] = [];
+    const connectors: string[] = [];
+    let group: NodeToken[] = [];
+
+    for (const token of tokens) {
+      if (token.kind === "node") {
+        registerNode(token);
+        group.push(token);
+      } else if (token.kind === "connector") {
+        groups.push(group);
+        group = [];
+        connectors.push(token.text);
+      }
+    }
+    groups.push(group);
+
+    for (let i = 0; i < connectors.length; i++) {
+      for (const from of groups[i]) {
+        for (const to of groups[i + 1] ?? []) {
+          edges.push({ from: from.id, to: to.id, connector: connectors[i] });
+        }
+      }
+    }
   }
 
-  finished.sort((a, b) => a.headerLine - b.headerLine);
+  const byId = new Map(subgraphs.map((sg) => [sg.id, sg]));
+  for (const node of nodes.values()) {
+    if (node.parentId === null) continue;
+    byId.get(node.parentId)?.nodeIds.push(node.id);
+  }
 
-  return { source, header, subgraphs: finished, lineOwner };
+  return {
+    source,
+    preamble,
+    header: header || "flowchart TD",
+    nodes: Array.from(nodes.values()),
+    edges,
+    subgraphs,
+    extras,
+  };
 }
