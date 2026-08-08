@@ -156,6 +156,7 @@ export function parseSubgraphs(source: string): ParsedDiagram {
   }
 
   return {
+    kind: "flowchart",
     source,
     preamble,
     header: header || "flowchart TD",

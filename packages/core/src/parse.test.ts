@@ -253,6 +253,65 @@ describe("renderCollapsed", () => {
     expect(membersOf(reexpanded).get("frontend")).toEqual(["UI", "Store", "API"]);
   });
 
+  it("rewires edges across three levels of nesting", () => {
+    const source = [
+      "flowchart TD",
+      "  subgraph backend[Backend]",
+      "    subgraph api[API Layer]",
+      "      Gateway --> Handler",
+      "    end",
+      "    subgraph data[Data Layer]",
+      "      Handler --> DB",
+      "    end",
+      "    Handler --> Queue",
+      "  end",
+      "  Store --> Gateway",
+      "  DB --> Report",
+    ].join("\n");
+
+    const diagram = parseSubgraphs(source);
+
+    // Collapsing the innermost box only pulls in its own members. Handler belongs
+    // to api, so its edge into DB now crosses into the collapsed data box.
+    expect(edgesOf(renderCollapsed(diagram, ["data"]))).toEqual([
+      "Gateway --> Handler",
+      "Handler --> data",
+      "Handler --> Queue",
+      "Store --> Gateway",
+      "data --> Report",
+    ]);
+
+    // Collapsing the outermost swallows every descendant, inside and out.
+    expect(edgesOf(renderCollapsed(diagram, ["backend"]))).toEqual([
+      "Store --> backend",
+      "backend --> Report",
+    ]);
+
+    // A sibling collapse leaves the other branch fully intact.
+    expect(edgesOf(renderCollapsed(diagram, ["api"]))).toEqual([
+      "api --> DB",
+      "api --> Queue",
+      "Store --> api",
+      "DB --> Report",
+    ]);
+  });
+
+  it("keeps a collapsed box nested in its grandparent", () => {
+    const source = [
+      "flowchart TD",
+      "  subgraph backend[Backend]",
+      "    subgraph data[Data Layer]",
+      "      DB --> Replica",
+      "    end",
+      "    Queue",
+      "  end",
+    ].join("\n");
+
+    const members = membersOf(renderCollapsed(parseSubgraphs(source), ["data"]));
+    expect(members.get("backend")).toEqual(["Queue", "data"]);
+    expect(members.has("data")).toBe(false);
+  });
+
   it("drops styling that targets hidden nodes but keeps the rest", () => {
     const source = [
       "flowchart TD",

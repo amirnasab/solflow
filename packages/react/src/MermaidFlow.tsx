@@ -1,6 +1,6 @@
 "use client";
 
-import { parseSubgraphs, renderCollapsed, resolveVisibility, type ParsedDiagram } from "@flow/core";
+import { collapsibleRegions, parseDiagram, renderDiagram, type Diagram } from "@flow/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface MermaidFlowProps {
@@ -41,10 +41,32 @@ function addToggleButton(target: SVGGElement, symbol: string, onToggle: () => vo
   target.appendChild(button);
 }
 
+/**
+ * Locates the group Mermaid drew for a region. Ids are namespaced per render
+ * (`flow-<n>-…`), so match on the trailing id rather than the whole string.
+ */
+function findRegionElement(
+  svgEl: SVGSVGElement,
+  diagram: Diagram,
+  id: string,
+  collapsed: boolean
+): SVGGElement | null {
+  const candidates = Array.from(svgEl.querySelectorAll<SVGGElement>("g[id]"));
+
+  if (diagram.kind === "er") {
+    return candidates.find((el) => new RegExp(`(^|-)entity-${id}(-|$)`).test(el.id)) ?? null;
+  }
+
+  // An expanded subgraph is a cluster; a collapsed one is drawn as a plain node.
+  return collapsed
+    ? (candidates.find((el) => el.id.includes(`-flowchart-${id}-`)) ?? null)
+    : (candidates.find((el) => el.classList.contains("cluster") && el.id.endsWith(`-${id}`)) ?? null);
+}
+
 export function MermaidFlow({ source, className }: MermaidFlowProps) {
-  const diagram = useMemo<ParsedDiagram>(() => parseSubgraphs(source), [source]);
+  const diagram = useMemo<Diagram>(() => parseDiagram(source), [source]);
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const renderedSource = useMemo(() => renderCollapsed(diagram, collapsedIds), [diagram, collapsedIds]);
+  const renderedSource = useMemo(() => renderDiagram(diagram, collapsedIds), [diagram, collapsedIds]);
 
   const diagramId = useId().replace(/[^a-zA-Z0-9]/g, "");
   const [svg, setSvg] = useState<string>("");
@@ -85,20 +107,9 @@ export function MermaidFlow({ source, className }: MermaidFlowProps) {
     const svgEl = containerRef.current?.querySelector("svg");
     if (!svgEl) return;
 
-    const { expanded, collapsedRoots } = resolveVisibility(diagram, collapsedIds);
-
-    for (const sg of expanded) {
-      const cluster = Array.from(svgEl.querySelectorAll<SVGGElement>(".cluster")).find((el) =>
-        el.id.endsWith(`-${sg.id}`)
-      );
-      if (cluster) addToggleButton(cluster, "−", () => toggle(sg.id));
-    }
-
-    for (const sg of collapsedRoots) {
-      const node = Array.from(svgEl.querySelectorAll<SVGGElement>(".node")).find((el) =>
-        el.id.includes(`-flowchart-${sg.id}-`)
-      );
-      if (node) addToggleButton(node, "+", () => toggle(sg.id));
+    for (const region of collapsibleRegions(diagram, collapsedIds)) {
+      const target = findRegionElement(svgEl, diagram, region.id, region.collapsed);
+      if (target) addToggleButton(target, region.collapsed ? "+" : "−", () => toggle(region.id));
     }
   }, [svg, diagram, collapsedIds]);
 
