@@ -48,6 +48,25 @@ describe("parseSubgraphs", () => {
     expect(inner.nodeIds.sort()).toEqual(["A", "B"]);
     expect(outer.nodeIds.sort()).toEqual(["A", "B", "C", "inner"]);
   });
+
+  it("keeps a shared node owned by whichever sibling subgraph mentions it first", () => {
+    const source = [
+      "flowchart TD",
+      "  subgraph frontend[Frontend]",
+      "    UI --> Store",
+      "    Store --> API",
+      "  end",
+      "  subgraph backend[Backend]",
+      "    API --> DB",
+      "  end",
+    ].join("\n");
+
+    const diagram = parseSubgraphs(source);
+    const frontend = diagram.subgraphs.find((sg) => sg.id === "frontend")!;
+    const backend = diagram.subgraphs.find((sg) => sg.id === "backend")!;
+    expect(frontend.nodeIds.sort()).toEqual(["API", "Store", "UI"]);
+    expect(backend.nodeIds).toEqual(["DB"]);
+  });
 });
 
 describe("renderCollapsed", () => {
@@ -111,5 +130,56 @@ describe("renderCollapsed", () => {
     const diagram = parseSubgraphs(source);
     const result = renderCollapsed(diagram, ["sg1"]);
     expect(result).toContain('X["References A in a label"] --> sg1');
+  });
+
+  it("hoists an edge out of a sibling subgraph instead of leaving the collapsed node stranded inside it", () => {
+    const source = [
+      "flowchart TD",
+      "  subgraph frontend[Frontend]",
+      "    UI --> Store",
+      "  end",
+      "  subgraph backend[Backend]",
+      "    Store --> API",
+      "  end",
+    ].join("\n");
+
+    const diagram = parseSubgraphs(source);
+    const result = renderCollapsed(diagram, ["frontend"]);
+    const lines = result.split("\n");
+
+    const backendStart = lines.findIndex((l) => l.includes("subgraph backend"));
+    const backendEnd = lines.findIndex((l, i) => i > backendStart && l.trim() === "end");
+    const insideBackend = lines.slice(backendStart + 1, backendEnd);
+
+    expect(insideBackend.some((l) => l.includes("frontend"))).toBe(false);
+    expect(insideBackend.some((l) => l.trim() === "API")).toBe(true);
+    expect(result).toContain("frontend --> API");
+  });
+
+  it("keeps a sibling subgraph non-empty when all its edges get hoisted", () => {
+    const source = [
+      "flowchart TD",
+      "  subgraph frontend[Frontend]",
+      "    UI --> Store",
+      "    Store --> API",
+      "  end",
+      "  subgraph backend[Backend]",
+      "    API --> DB",
+      "    API --> Cache",
+      "  end",
+    ].join("\n");
+
+    const diagram = parseSubgraphs(source);
+    const result = renderCollapsed(diagram, ["frontend"]);
+    const lines = result.split("\n");
+
+    const backendStart = lines.findIndex((l) => l.includes("subgraph backend"));
+    const backendEnd = lines.findIndex((l, i) => i > backendStart && l.trim() === "end");
+    const insideBackend = lines.slice(backendStart + 1, backendEnd).map((l) => l.trim());
+
+    expect(insideBackend).toContain("DB");
+    expect(insideBackend).toContain("Cache");
+    expect(result).toContain("frontend --> DB");
+    expect(result).toContain("frontend --> Cache");
   });
 });

@@ -47,10 +47,15 @@ export function parseSubgraphs(source: string): ParsedDiagram {
 
   const stack: OpenSubgraph[] = [];
   const finished: Subgraph[] = [];
+  const lineOwner: Array<string | null> = [];
+  // A node belongs to whichever subgraph first references it; later mentions from a
+  // sibling subgraph's edges don't relocate it, matching how Mermaid itself clusters nodes.
+  const nodeOwner = new Map<string, string>();
   let autoIndex = 0;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    lineOwner.push(stack.length > 0 ? stack[stack.length - 1].id : null);
 
     const openMatch = line.match(SUBGRAPH_OPEN_RE);
     if (openMatch) {
@@ -91,11 +96,13 @@ export function parseSubgraphs(source: string): ParsedDiagram {
     if (firstWord && DIRECTIVE_KEYWORDS.has(firstWord)) continue;
 
     forEachIdentifier(line, (id) => {
+      if (nodeOwner.has(id)) return;
+      nodeOwner.set(id, stack[stack.length - 1].id);
       stack[stack.length - 1].nodeIds.add(id);
     });
   }
 
   finished.sort((a, b) => a.headerLine - b.headerLine);
 
-  return { source, header, subgraphs: finished };
+  return { source, header, subgraphs: finished, lineOwner };
 }
