@@ -17,7 +17,7 @@ export default function HomePage() {
   return (
     <main>
       <h1>Flow</h1>
-      <p>Toggle a subgraph below to collapse or expand it.</p>
+      <p>Click the +/− button on a subgraph to collapse or expand it.</p>
       <MermaidFlow source={sample} />
     </main>
   );

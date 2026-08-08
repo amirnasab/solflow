@@ -1,5 +1,6 @@
 import { replaceIdentifiers } from "./text";
-import type { ParsedDiagram, Subgraph } from "./types";
+import type { ParsedDiagram } from "./types";
+import { resolveVisibility } from "./visibility";
 
 const EDGE_LIKE_RE = /--|==|-\.-/;
 
@@ -27,21 +28,7 @@ function dedupeEdgeLines(lines: string[]): string[] {
  * collapsed node instead. Collapsing an ancestor implicitly collapses its descendants.
  */
 export function renderCollapsed(diagram: ParsedDiagram, collapsedIds: Iterable<string>): string {
-  const collapsedSet = new Set(collapsedIds);
-  const byId = new Map(diagram.subgraphs.map((sg) => [sg.id, sg]));
-
-  const hasCollapsedAncestor = (sg: Subgraph): boolean => {
-    let parentId = sg.parentId;
-    while (parentId !== null) {
-      const parent = byId.get(parentId);
-      if (!parent) return false;
-      if (collapsedSet.has(parent.id)) return true;
-      parentId = parent.parentId;
-    }
-    return false;
-  };
-
-  const roots = diagram.subgraphs.filter((sg) => collapsedSet.has(sg.id) && !hasCollapsedAncestor(sg));
+  const { collapsedRoots: roots } = resolveVisibility(diagram, collapsedIds);
   if (roots.length === 0) return diagram.source;
 
   const idReplacement = new Map<string, string>();
