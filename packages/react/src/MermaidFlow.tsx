@@ -1,6 +1,13 @@
 "use client";
 
-import { collapsibleRegions, parseDiagram, renderDiagram, type Diagram } from "@flow/core";
+import {
+  collapsibleRegions,
+  parseDiagram,
+  renderDiagram,
+  visibleMindmapNodes,
+  type CollapsibleRegion,
+  type Diagram,
+} from "@flow/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface MermaidFlowProps {
@@ -48,19 +55,26 @@ function addToggleButton(target: SVGGElement, symbol: string, onToggle: () => vo
 function findRegionElement(
   svgEl: SVGSVGElement,
   diagram: Diagram,
-  id: string,
-  collapsed: boolean
+  region: CollapsibleRegion,
+  mindmapIndices: ReadonlyMap<string, number>
 ): SVGGElement | null {
+  if (diagram.kind === "mindmap") {
+    const index = mindmapIndices.get(region.id);
+    if (index === undefined) return null;
+    return svgEl.querySelector<SVGGElement>(`g[id$="-node_${index}"]`);
+  }
+
   const candidates = Array.from(svgEl.querySelectorAll<SVGGElement>("g[id]"));
 
   if (diagram.kind === "er") {
-    return candidates.find((el) => new RegExp(`(^|-)entity-${id}(-|$)`).test(el.id)) ?? null;
+    return candidates.find((el) => new RegExp(`(^|-)entity-${region.id}(-|$)`).test(el.id)) ?? null;
   }
 
   // An expanded subgraph is a cluster; a collapsed one is drawn as a plain node.
-  return collapsed
-    ? (candidates.find((el) => el.id.includes(`-flowchart-${id}-`)) ?? null)
-    : (candidates.find((el) => el.classList.contains("cluster") && el.id.endsWith(`-${id}`)) ?? null);
+  return region.collapsed
+    ? (candidates.find((el) => el.id.includes(`-flowchart-${region.id}-`)) ?? null)
+    : (candidates.find((el) => el.classList.contains("cluster") && el.id.endsWith(`-${region.id}`)) ??
+        null);
 }
 
 export function MermaidFlow({ source, className }: MermaidFlowProps) {
@@ -107,8 +121,17 @@ export function MermaidFlow({ source, className }: MermaidFlowProps) {
     const svgEl = containerRef.current?.querySelector("svg");
     if (!svgEl) return;
 
+    // Effects re-run on the same SVG in development, so start from a clean slate.
+    for (const stale of svgEl.querySelectorAll(".flow-toggle")) stale.remove();
+
+    const mindmapIndices = new Map<string, number>(
+      diagram.kind === "mindmap"
+        ? visibleMindmapNodes(diagram, collapsedIds).map((node, index) => [node.id, index])
+        : []
+    );
+
     for (const region of collapsibleRegions(diagram, collapsedIds)) {
-      const target = findRegionElement(svgEl, diagram, region.id, region.collapsed);
+      const target = findRegionElement(svgEl, diagram, region, mindmapIndices);
       if (target) addToggleButton(target, region.collapsed ? "+" : "−", () => toggle(region.id));
     }
   }, [svg, diagram, collapsedIds]);

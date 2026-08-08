@@ -62,4 +62,33 @@ export interface ErDiagram {
   extras: string[];
 }
 
-export type Diagram = ParsedDiagram | ErDiagram;
+export interface MindmapNode {
+  /** Synthetic but stable for a given source: mindmap nodes have no real ids. */
+  id: string;
+  /** The line exactly as written, indentation included. */
+  raw: string;
+  /** The node without its shape delimiters, for display. */
+  label: string;
+  /** Leading-whitespace width, used to rebuild the tree. */
+  indent: number;
+  parentId: string | null;
+  childIds: string[];
+  /** `::icon(...)` / `:::class` lines that decorate this node, kept verbatim. */
+  decorators: string[];
+}
+
+/**
+ * Mindmaps are a pure indentation tree — no subgraphs, no explicit edges.
+ * The collapsible unit is any node with children, and collapsing hides its
+ * whole subtree.
+ */
+export interface MindmapDiagram {
+  kind: "mindmap";
+  source: string;
+  preamble: string[];
+  /** e.g. `mindmap`. */
+  header: string;
+  nodes: MindmapNode[];
+}
+
+export type Diagram = ParsedDiagram | ErDiagram | MindmapDiagram;

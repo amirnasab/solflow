@@ -88,6 +88,59 @@ const erd = `erDiagram
   ORDER ||--|| INVOICE : generates
 `;
 
+const mindmap = `mindmap
+  root((Engineering))
+    Frontend
+      Frameworks
+        React
+        Vue
+        Svelte
+      Styling
+        CSS Modules
+        Tailwind
+        CSS-in-JS
+      Tooling
+        Vite
+        Webpack
+        esbuild
+    Backend
+      Languages
+        TypeScript
+        Go
+        Rust
+      Storage
+        Postgres
+        Redis
+        Object Storage
+      Messaging
+        Kafka
+        RabbitMQ
+    Infrastructure
+      Compute
+        Kubernetes
+        Serverless
+        Virtual Machines
+      Delivery
+        CI Pipelines
+        Feature Flags
+        Canary Releases
+      Observability
+        Metrics
+        Tracing
+        Logging
+    Practices
+      Testing
+        Unit
+        Integration
+        End to end
+      Review
+        Pair Programming
+        Code Review
+      Documentation
+        Decision Records
+        Runbooks
+`;
+
 export default function HomePage() {
   return (
     <main style={{ padding: "2rem", fontFamily: "system-ui, sans-serif" }}>
@@ -99,6 +152,9 @@ export default function HomePage() {
 
       <h2>ER diagram — collapse an entity&rsquo;s attributes</h2>
       <MermaidFlow source={erd} />
+
+      <h2>Mindmap — collapse a branch&rsquo;s subtree</h2>
+      <MermaidFlow source={mindmap} />
     </main>
   );
 }
