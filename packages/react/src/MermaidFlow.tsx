@@ -7,7 +7,7 @@ import {
   visibleMindmapNodes,
   type CollapsibleRegion,
   type Diagram,
-} from "@flow/core";
+} from "@solflow/core";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 export interface MermaidFlowProps {
@@ -67,6 +67,8 @@ function findRegionElement(
   const candidates = Array.from(svgEl.querySelectorAll<SVGGElement>("g[id]"));
 
   if (diagram.kind === "er") {
+    // An expanded group is not drawn at all, so it has no element to pin to.
+    if (region.kind === "group" && !region.collapsed) return null;
     return candidates.find((el) => new RegExp(`(^|-)entity-${region.id}(-|$)`).test(el.id)) ?? null;
   }
 
@@ -136,9 +138,47 @@ export function MermaidFlow({ source, className }: MermaidFlowProps) {
     }
   }, [svg, diagram, collapsedIds]);
 
+  const groups = diagram.kind === "er" ? diagram.groups : [];
+
+  function setAllGroups(collapsedState: boolean) {
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      for (const group of groups) {
+        if (collapsedState) next.add(group.id);
+        else next.delete(group.id);
+      }
+      return next;
+    });
+  }
+
   return (
-    <div className={className} ref={containerRef}>
-      {error ? <pre role="alert">{error}</pre> : <div dangerouslySetInnerHTML={{ __html: svg }} />}
+    <div className={className}>
+      {groups.length > 0 && (
+        <div className="flow-groups">
+          {groups.map((group) => {
+            const isCollapsed = collapsedIds.has(group.id);
+            return (
+              <button
+                key={group.id}
+                type="button"
+                aria-pressed={isCollapsed}
+                onClick={() => toggle(group.id)}
+              >
+                {isCollapsed ? "+" : "−"} {group.title}
+              </button>
+            );
+          })}
+          <button type="button" onClick={() => setAllGroups(true)}>
+            Collapse all
+          </button>
+          <button type="button" onClick={() => setAllGroups(false)}>
+            Expand all
+          </button>
+        </div>
+      )}
+      <div ref={containerRef}>
+        {error ? <pre role="alert">{error}</pre> : <div dangerouslySetInnerHTML={{ __html: svg }} />}
+      </div>
     </div>
   );
 }

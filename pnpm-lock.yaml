@@ -10,7 +10,7 @@ importers:
 
   apps/web:
     dependencies:
-      '@flow/react':
+      '@solflow/react':
         specifier: workspace:*
         version: link:../../packages/react
       next:
@@ -47,7 +47,7 @@ importers:
 
   packages/react:
     dependencies:
-      '@flow/core':
+      '@solflow/core':
         specifier: workspace:*
         version: link:../core
       mermaid:
@@ -72,7 +72,7 @@ importers:
 
   packages/vscode-ext:
     dependencies:
-      '@flow/core':
+      '@solflow/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:

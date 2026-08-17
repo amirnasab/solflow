@@ -26,8 +26,8 @@ describe("parseErDiagram", () => {
     // Mentioned only by relationships, so it has no attribute block.
     expect(diagram.entities[2].attributes).toEqual([]);
     expect(diagram.relationships).toEqual([
-      "CUSTOMER ||--o{ ORDER : places",
-      'PRODUCT ||--o{ ORDER : "appears in"',
+      { from: "CUSTOMER", connector: "||--o{", to: "ORDER", label: "places" },
+      { from: "PRODUCT", connector: "||--o{", to: "ORDER", label: '"appears in"' },
     ]);
   });
 
@@ -72,6 +72,92 @@ describe("renderErDiagram", () => {
   });
 });
 
+const grouped = [
+  "erDiagram",
+  "  %% group: Catalog",
+  "  PRODUCT {",
+  "    string id PK",
+  "  }",
+  "  PACK {",
+  "    string id PK",
+  "  }",
+  "  PRODUCT ||--o{ PACK : bundles",
+  "  %% endgroup",
+  "  %% group: Billing",
+  "  INVOICE {",
+  "    string id PK",
+  "  }",
+  "  %% endgroup",
+  "  ORDER {",
+  "    string id PK",
+  "  }",
+  "  PACK ||--o{ ORDER : ordered",
+  "  ORDER ||--o{ INVOICE : billed",
+].join("\n");
+
+describe("ER groups", () => {
+  it("assigns declared entities to the enclosing group", () => {
+    const diagram = parseErDiagram(grouped);
+
+    expect(diagram.groups.map((g) => [g.id, g.title, g.entityIds])).toEqual([
+      ["CATALOG", "Catalog", ["PRODUCT", "PACK"]],
+      ["BILLING", "Billing", ["INVOICE"]],
+    ]);
+    expect(diagram.entities.find((e) => e.id === "ORDER")?.groupId).toBeNull();
+  });
+
+  it("draws a collapsed group as one box and rewires crossing relationships onto it", () => {
+    const rendered = renderErDiagram(parseErDiagram(grouped), ["CATALOG"]);
+
+    expect(rendered).toContain('CATALOG["Catalog (2)"]');
+    // Members and their attributes are gone, but the outside world still connects.
+    expect(rendered).not.toContain("PRODUCT {");
+    expect(rendered).toContain("CATALOG ||--o{ ORDER");
+    // A relationship wholly inside the group is internal, so it is dropped.
+    expect(rendered).not.toContain("bundles");
+  });
+
+  it("keeps a self-relationship that was written as one", () => {
+    const selfRef = ["erDiagram", "  A ||--o{ A : parent", "  A {", "    string id PK", "  }"].join("\n");
+    expect(renderErDiagram(parseErDiagram(selfRef), [])).toContain("A ||--o{ A : parent");
+  });
+
+  it("merges relationships that collapse onto the same pair of boxes", () => {
+    const rendered = renderErDiagram(parseErDiagram(grouped), ["CATALOG", "BILLING"]);
+    const crossing = rendered.split("\n").filter((line) => line.includes("||--o{"));
+
+    expect(crossing).toHaveLength(2);
+    expect(rendered).toContain('BILLING["Billing (1)"]');
+  });
+
+  it("offers groups as regions alongside the entities still on screen", () => {
+    const diagram = parseErDiagram(grouped);
+
+    expect(collapsibleRegions(diagram, []).map((r) => [r.id, r.kind])).toEqual([
+      ["CATALOG", "group"],
+      ["BILLING", "group"],
+      ["PRODUCT", "entity"],
+      ["PACK", "entity"],
+      ["INVOICE", "entity"],
+      ["ORDER", "entity"],
+    ]);
+
+    // Collapsing a group takes its members off the screen and out of the list.
+    expect(collapsibleRegions(diagram, ["CATALOG"]).map((r) => r.id)).toEqual([
+      "CATALOG",
+      "BILLING",
+      "INVOICE",
+      "ORDER",
+    ]);
+  });
+
+  it("round-trips back to the ungrouped form", () => {
+    const diagram = parseErDiagram(grouped);
+    expect(renderErDiagram(diagram, ["CATALOG"])).not.toBe(renderErDiagram(diagram, []));
+    expect(renderErDiagram(diagram, [])).toBe(renderErDiagram(diagram, []));
+  });
+});
+
 describe("parseDiagram", () => {
   it("picks the ER parser for an erDiagram header", () => {
     expect(parseDiagram(source).kind).toBe("er");
@@ -89,8 +175,8 @@ describe("parseDiagram", () => {
   it("reports which regions are collapsed", () => {
     const diagram = parseDiagram(source);
     expect(collapsibleRegions(diagram, ["CUSTOMER"])).toEqual([
-      { id: "CUSTOMER", title: "CUSTOMER", collapsed: true },
-      { id: "ORDER", title: "ORDER", collapsed: false },
+      { id: "CUSTOMER", title: "CUSTOMER", collapsed: true, kind: "entity" },
+      { id: "ORDER", title: "ORDER", collapsed: false, kind: "entity" },
     ]);
   });
 
@@ -102,8 +188,8 @@ describe("parseDiagram", () => {
     );
 
     expect(collapsibleRegions(diagram, ["a"])).toEqual([
-      { id: "b", title: "Beta", collapsed: false },
-      { id: "a", title: "Alpha", collapsed: true },
+      { id: "b", title: "Beta", collapsed: false, kind: "subgraph" },
+      { id: "a", title: "Alpha", collapsed: true, kind: "subgraph" },
     ]);
   });
 

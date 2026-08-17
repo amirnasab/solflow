@@ -43,12 +43,38 @@ export interface ErEntity {
   headerText: string;
   /** Attribute lines, kept verbatim, e.g. `string name PK`. */
   attributes: string[];
+  /** Group the entity was declared in, or null when ungrouped. */
+  groupId: string | null;
 }
 
 /**
- * ER diagrams have no subgraphs — the collapsible unit is an entity's
- * attribute block, so collapsing shrinks an entity to a bare box while its
- * relationships stay exactly as they were.
+ * A band of entities marked off by `%% group:` / `%% endgroup` comments.
+ *
+ * Mermaid's `erDiagram` has no clustering syntax, so a group is a Flow-only
+ * construct carried in comments — every diagram stays valid Mermaid whether or
+ * not this tool reads it. Collapsing one draws the whole band as a single
+ * entity box.
+ */
+export interface ErGroup {
+  id: string;
+  title: string;
+  entityIds: string[];
+}
+
+export interface ErRelationship {
+  from: string;
+  to: string;
+  /** The cardinality connector as written, e.g. `||--o{`. */
+  connector: string;
+  /** Everything after the colon, kept verbatim including any quotes. */
+  label: string;
+}
+
+/**
+ * ER diagrams have no subgraphs. The collapsible units are an entity's
+ * attribute block — collapsing shrinks it to a bare box while its relationships
+ * stay put — and a `%% group:` band, which collapses to one box with every
+ * crossing relationship rewired onto it.
  */
 export interface ErDiagram {
   kind: "er";
@@ -57,8 +83,8 @@ export interface ErDiagram {
   /** e.g. `erDiagram`. */
   header: string;
   entities: ErEntity[];
-  /** Relationship lines, kept verbatim. */
-  relationships: string[];
+  groups: ErGroup[];
+  relationships: ErRelationship[];
   extras: string[];
 }
 

@@ -1,4 +1,4 @@
-import { MermaidFlow } from "@flow/react";
+import { MermaidFlow } from "@solflow/react";
 
 const flowchart = `flowchart TD
   User([User]) --> CDN

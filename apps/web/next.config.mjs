@@ -1,6 +1,6 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  transpilePackages: ["@flow/core", "@flow/react"],
+  transpilePackages: ["@solflow/core", "@solflow/react"],
 };
 
 export default nextConfig;

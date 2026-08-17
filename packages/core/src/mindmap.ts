@@ -1,3 +1,4 @@
+import { splitFrontmatter } from "./frontmatter";
 import type { MindmapDiagram, MindmapNode } from "./types";
 
 const HEADER_RE = /^mindmap\b/;
@@ -28,7 +29,8 @@ export function mindmapLabel(text: string): string {
 }
 
 export function parseMindmap(source: string): MindmapDiagram {
-  const preamble: string[] = [];
+  const { frontmatter, lines } = splitFrontmatter(source);
+  const preamble: string[] = [...frontmatter];
   const nodes: MindmapNode[] = [];
   const byId = new Map<string, MindmapNode>();
   /** Open ancestors, shallowest first. */
@@ -36,7 +38,7 @@ export function parseMindmap(source: string): MindmapDiagram {
 
   let header = "";
 
-  for (const raw of source.split(/\r?\n/)) {
+  for (const raw of lines) {
     if (raw.trim().length === 0) continue;
     const trimmed = raw.trim();
 

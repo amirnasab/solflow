@@ -1,3 +1,4 @@
+import { splitFrontmatter } from "./frontmatter";
 import { tokenizeLine, type NodeToken } from "./tokenize";
 import type { DiagramEdge, DiagramNode, ParsedDiagram, Subgraph } from "./types";
 
@@ -43,9 +44,9 @@ function parseSubgraphHeader(content: string, autoIndex: number): { id: string; 
  * sibling's edges never move it, which matches how Mermaid itself clusters.
  */
 export function parseSubgraphs(source: string): ParsedDiagram {
-  const lines = source.split(/\r?\n/);
+  const { frontmatter, lines } = splitFrontmatter(source);
 
-  const preamble: string[] = [];
+  const preamble: string[] = [...frontmatter];
   const extras: string[] = [];
   const subgraphs: Subgraph[] = [];
   const nodes = new Map<string, DiagramNode>();

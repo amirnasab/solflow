@@ -1,22 +1,37 @@
-import type { ErDiagram, ErEntity } from "./types";
+import { splitFrontmatter } from "./frontmatter";
+import type { ErDiagram, ErEntity, ErGroup, ErRelationship } from "./types";
 
 const HEADER_RE = /^erDiagram\b/;
 const COMMENT_RE = /^%%/;
+/** Entity names start with a letter or underscore, so `---` can't become one. */
+const ENTITY_NAME = "[A-Za-z_][A-Za-z0-9_-]*";
 /** `CUSTOMER {` or `CUSTOMER["Customer"] {` — the `$` keeps relationship lines out. */
-const ENTITY_OPEN_RE = /^([A-Za-z0-9_-]+)(\[[^\]]*\])?\s*\{\s*$/;
+const ENTITY_OPEN_RE = new RegExp(`^(${ENTITY_NAME})(\\[[^\\]]*\\])?\\s*\\{\\s*$`);
 const BLOCK_CLOSE_RE = /^\}\s*$/;
 /** `CUSTOMER ||--o{ ORDER : places` */
-const RELATIONSHIP_RE = /^([A-Za-z0-9_-]+)\s+([|}{o][|}{o.\-]*)\s+([A-Za-z0-9_-]+)\s*:\s*(.+)$/;
-const STANDALONE_ENTITY_RE = /^([A-Za-z0-9_-]+)(\[[^\]]*\])?\s*$/;
+const RELATIONSHIP_RE = new RegExp(
+  `^(${ENTITY_NAME})\\s+([|}{o][|}{o.\\-]*)\\s+(${ENTITY_NAME})\\s*:\\s*(.+)$`
+);
+const STANDALONE_ENTITY_RE = new RegExp(`^(${ENTITY_NAME})(\\[[^\\]]*\\])?\\s*$`);
+/** `%% group: Billing & Settlement` opens a band; `%% endgroup` closes it. */
+const GROUP_OPEN_RE = /^%%\s*group\s*:\s*(.+?)\s*$/i;
+const GROUP_CLOSE_RE = /^%%\s*endgroup\s*$/i;
+
+function slugify(title: string): string {
+  return title.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase() || "GROUP";
+}
 
 export function parseErDiagram(source: string): ErDiagram {
-  const preamble: string[] = [];
+  const { frontmatter, lines } = splitFrontmatter(source);
+  const preamble: string[] = [...frontmatter];
   const extras: string[] = [];
-  const relationships: string[] = [];
+  const relationships: ErRelationship[] = [];
   const entities = new Map<string, ErEntity>();
+  const groups = new Map<string, ErGroup>();
 
   let header = "";
   let openEntity: ErEntity | null = null;
+  let openGroup: ErGroup | null = null;
 
   const entityFor = (id: string, headerText?: string): ErEntity => {
     const existing = entities.get(id);
@@ -27,18 +42,44 @@ export function parseErDiagram(source: string): ErDiagram {
       }
       return existing;
     }
-    const created: ErEntity = { id, headerText: headerText ?? id, attributes: [] };
+    const created: ErEntity = { id, headerText: headerText ?? id, attributes: [], groupId: null };
     entities.set(id, created);
     return created;
   };
 
-  for (const raw of source.split(/\r?\n/)) {
+  /** Only a declaration joins a group — a bare mention in a relationship doesn't. */
+  const declare = (id: string, headerText: string): ErEntity => {
+    const entity = entityFor(id, headerText);
+    if (openGroup && entity.groupId === null) {
+      entity.groupId = openGroup.id;
+      openGroup.entityIds.push(id);
+    }
+    return entity;
+  };
+
+  for (const raw of lines) {
     const line = raw.trim();
     if (line.length === 0) continue;
 
     if (openEntity) {
       if (BLOCK_CLOSE_RE.test(line)) openEntity = null;
       else openEntity.attributes.push(line);
+      continue;
+    }
+
+    const groupOpen = GROUP_OPEN_RE.exec(line);
+    if (groupOpen) {
+      const title = groupOpen[1];
+      let id = slugify(title);
+      // The group is emitted as an entity when collapsed, so it needs a free name.
+      while (entities.has(id) || groups.has(id)) id = `${id}_GROUP`;
+      openGroup = { id, title, entityIds: [] };
+      groups.set(id, openGroup);
+      continue;
+    }
+
+    if (GROUP_CLOSE_RE.test(line)) {
+      openGroup = null;
       continue;
     }
 
@@ -54,7 +95,7 @@ export function parseErDiagram(source: string): ErDiagram {
 
     const open = ENTITY_OPEN_RE.exec(line);
     if (open) {
-      openEntity = entityFor(open[1], `${open[1]}${open[2] ?? ""}`);
+      openEntity = declare(open[1], `${open[1]}${open[2] ?? ""}`);
       continue;
     }
 
@@ -62,13 +103,18 @@ export function parseErDiagram(source: string): ErDiagram {
     if (relationship) {
       entityFor(relationship[1]);
       entityFor(relationship[3]);
-      relationships.push(line);
+      relationships.push({
+        from: relationship[1],
+        connector: relationship[2],
+        to: relationship[3],
+        label: relationship[4],
+      });
       continue;
     }
 
     const standalone = STANDALONE_ENTITY_RE.exec(line);
     if (standalone) {
-      entityFor(standalone[1], `${standalone[1]}${standalone[2] ?? ""}`);
+      declare(standalone[1], `${standalone[1]}${standalone[2] ?? ""}`);
       continue;
     }
 
@@ -81,22 +127,64 @@ export function parseErDiagram(source: string): ErDiagram {
     preamble,
     header: header || "erDiagram",
     entities: Array.from(entities.values()),
+    groups: Array.from(groups.values()),
     relationships,
     extras,
   };
 }
 
+function escapeLabel(title: string): string {
+  return title.replace(/"/g, "&quot;");
+}
+
 /**
- * Re-emits the diagram with the given entities shrunk to a bare box.
- * Relationships are untouched — an entity keeps its identity when collapsed,
- * so every line between entities still lands exactly where it did before.
+ * Maps any entity id to the box that currently stands for it: itself when
+ * visible, or the collapsed group hiding it.
+ */
+export function createErRepresentativeResolver(
+  diagram: ErDiagram,
+  collapsedIds: Iterable<string>
+): (id: string) => string {
+  const collapsed = new Set(collapsedIds);
+  const groupOf = new Map(diagram.entities.map((entity) => [entity.id, entity.groupId]));
+
+  return (id: string): string => {
+    const groupId = groupOf.get(id) ?? null;
+    return groupId !== null && collapsed.has(groupId) ? groupId : id;
+  };
+}
+
+/**
+ * Re-emits the diagram with the given entities shrunk to a bare box and the
+ * given groups drawn as a single entity each.
+ *
+ * A collapsed entity keeps its identity, so its relationships land exactly
+ * where they did before. A collapsed group replaces its members, so every
+ * relationship endpoint inside it is rewired onto the group box; relationships
+ * with both ends in the same box are internal and dropped.
  */
 export function renderErDiagram(diagram: ErDiagram, collapsedIds: Iterable<string>): string {
   const collapsed = new Set(collapsedIds);
+  const representativeOf = createErRepresentativeResolver(diagram, collapsed);
+  const groupById = new Map(diagram.groups.map((group) => [group.id, group]));
   const indent = "  ";
   const out: string[] = [...diagram.preamble, diagram.header];
 
+  const emittedGroups = new Set<string>();
   for (const entity of diagram.entities) {
+    const box = representativeOf(entity.id);
+    if (box !== entity.id) {
+      // Hidden inside a collapsed group: the group box stands in, once.
+      if (emittedGroups.has(box)) continue;
+      emittedGroups.add(box);
+      const group = groupById.get(box);
+      if (group) {
+        const label = `${group.title} (${group.entityIds.length})`;
+        out.push(`${indent}${group.id}["${escapeLabel(label)}"]`);
+      }
+      continue;
+    }
+
     if (entity.attributes.length === 0 || collapsed.has(entity.id)) {
       out.push(`${indent}${entity.headerText}`);
       continue;
@@ -106,7 +194,21 @@ export function renderErDiagram(diagram: ErDiagram, collapsedIds: Iterable<strin
     out.push(`${indent}}`);
   }
 
-  for (const relationship of diagram.relationships) out.push(`${indent}${relationship}`);
+  const seen = new Set<string>();
+  for (const relationship of diagram.relationships) {
+    const from = representativeOf(relationship.from);
+    const to = representativeOf(relationship.to);
+    if (from === to && from !== relationship.from) continue;
+
+    // Many crossing relationships collapse onto the same pair of boxes.
+    const key = `${from} ${relationship.connector} ${to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const label = from === relationship.from && to === relationship.to ? relationship.label : '""';
+    out.push(`${indent}${key} : ${label}`);
+  }
+
   for (const extra of diagram.extras) out.push(`${indent}${extra}`);
 
   return out.join("\n");
